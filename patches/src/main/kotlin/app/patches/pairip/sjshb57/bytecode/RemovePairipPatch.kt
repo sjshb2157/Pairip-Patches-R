@@ -10,16 +10,19 @@ import app.morphe.patcher.patch.classDefForEach
 import app.morphe.patcher.patch.mutableClassDefByOrNull
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.removeClasses
+import app.patches.pairip.sjshb57.assets.collectStaticPairipStrings
 import app.patches.pairip.sjshb57.references.classReferenceIndex
 import app.patches.pairip.sjshb57.resources.fixPairipManifestPatch
 import app.patches.pairip.sjshb57.resources.removePairipResourcePatch
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction31c
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
+import com.android.tools.smali.dexlib2.immutable.reference.ImmutableStringReference
 import java.util.logging.Logger
 
 /*
@@ -87,17 +90,6 @@ private val FIELD_PUT_OPCODES = setOf(
     Opcode.IPUT_BOOLEAN, Opcode.IPUT_BYTE, Opcode.IPUT_CHAR, Opcode.IPUT_SHORT,
 )
 
-private fun String.toSmaliLiteral(): String = buildString {
-    for (c in this@toSmaliLiteral) when (c) {
-        '\\' -> append("\\\\")
-        '"' -> append("\\\"")
-        '\n' -> append("\\n")
-        '\r' -> append("\\r")
-        '\t' -> append("\\t")
-        else -> append(c)
-    }
-}
-
 private fun com.android.tools.smali.dexlib2.iface.Method.isOnlyReturnVoid(): Boolean {
     val insns = implementation?.instructions?.toList() ?: return false
     return insns.size == 1 && insns[0].opcode == Opcode.RETURN_VOID
@@ -156,10 +148,25 @@ private fun collectStringRestores():
     return values to holders
 }
 
+private fun removeWrittenStaticFields(fields: MutableMap<String, String>) {
+    if (fields.isEmpty()) return
+    classDefForEach { classDef ->
+        classDef.methods.forEach { method ->
+            method.instructionsOrNull?.forEach { instruction ->
+                if (instruction.opcode == Opcode.SPUT_OBJECT) {
+                    val field = (instruction as? ReferenceInstruction)?.reference as? FieldReference
+                    if (field != null) fields.remove(field.toString())
+                }
+            }
+        }
+    }
+}
+
 /** 将已知 String 字段的 sget-object 使用点还原为 const-string。 */
 private fun restoreStringUses(
     stringMap: Map<String, String>,
     holderTypes: Set<String>,
+    staticFields: Set<String>,
 ) {
     if (stringMap.isEmpty()) return
 
@@ -172,24 +179,27 @@ private fun restoreStringUses(
 
         classDef.methods.forEach methods@{ method ->
             val insns = method.instructionsOrNull?.toList() ?: return@methods
-            val edits = ArrayList<Triple<Int, Int, String>>()
+            val edits = ArrayList<Pair<Int, BuilderInstruction31c>>()
+            val legacyConstants = HashSet<Int>()
 
             insns.forEachIndexed { index, insn ->
-                if (insn.opcode != Opcode.SGET_OBJECT || index == 0) return@forEachIndexed
+                if (insn.opcode != Opcode.SGET_OBJECT) return@forEachIndexed
                 val field = (insn as? ReferenceInstruction)?.reference as? FieldReference
                     ?: return@forEachIndexed
-                val value = stringMap[field.toString()] ?: return@forEachIndexed
-                val previous = insns[index - 1]
-                if (previous.opcode != Opcode.CONST_4 && previous.opcode != Opcode.CONST_16)
-                    return@forEachIndexed
-
+                val key = field.toString()
+                val value = stringMap[key] ?: return@forEachIndexed
                 val register = (insn as OneRegisterInstruction).registerA
-                if ((previous as? OneRegisterInstruction)?.registerA != register)
-                    return@forEachIndexed
-                edits += Triple(
-                    index - 1,
-                    index,
-                    "const-string/jumbo v$register, \"${value.toSmaliLiteral()}\"",
+
+                if (key !in staticFields) {
+                    val previous = insns.getOrNull(index - 1) ?: return@forEachIndexed
+                    if (previous.opcode != Opcode.CONST_4 && previous.opcode != Opcode.CONST_16)
+                        return@forEachIndexed
+                    if ((previous as? OneRegisterInstruction)?.registerA != register)
+                        return@forEachIndexed
+                    legacyConstants += index - 1
+                }
+                edits += index to BuilderInstruction31c(
+                    Opcode.CONST_STRING_JUMBO, register, ImmutableStringReference(value),
                 )
             }
 
@@ -199,9 +209,9 @@ private fun restoreStringUses(
                 methodKey(it) == methodKey(method)
             } ?: return@methods
 
-            edits.sortedByDescending { it.second }.forEach { (constIndex, sgetIndex, smali) ->
-                mutableMethod.replaceInstruction(sgetIndex, smali)
-                mutableMethod.removeInstruction(constIndex)
+            edits.asReversed().forEach { (index, instruction) ->
+                mutableMethod.replaceInstruction(index, instruction)
+                if (index - 1 in legacyConstants) mutableMethod.removeInstruction(index - 1)
             }
         }
     }
@@ -342,14 +352,26 @@ val removePairipPatch = patch(
         removePairipResourcePatch,
     )
 
-    execute {
-        val (stringMap, stringHolderTypes) = collectStringRestores()
+    finalize {
+        // Recover strings in methods imported by other patches before resource cleanup.
+        val (legacyValues, legacyHolders) = collectStringRestores()
+        val staticValues = collectStaticPairipStrings()
+        val staticFields = LinkedHashMap<String, String>()
+        for ((type, fields) in staticValues) {
+            for ((name, value) in fields) {
+                val key = "$type->$name:$STRING_TYPE"
+                if (key !in legacyValues) staticFields[key] = value
+            }
+        }
+        removeWrittenStaticFields(staticFields)
+        val stringMap = legacyValues + staticFields
+        val stringHolderTypes = legacyHolders + staticValues.keys
         val mappedStringFields = stringMap.keys
         val dedicatedHolders = stringHolderTypes.filterTo(LinkedHashSet()) {
             isDedicatedStringHolder(it, mappedStringFields)
         }
 
-        restoreStringUses(stringMap, dedicatedHolders)
+        restoreStringUses(stringMap, dedicatedHolders, staticFields.keys)
 
         val objectRestoreClass = classDefByOrNull(OBJECT_CLASS)
         val hasObjectRestore = objectRestoreClass?.methods?.any {

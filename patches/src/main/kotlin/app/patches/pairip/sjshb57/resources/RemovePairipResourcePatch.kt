@@ -28,8 +28,8 @@ val removePairipResourcePatch = patch(
     description = "Removes Pairip virtualization assets and splits0.xml.",
     default = false,
 ) {
-    execute {
-        // 删除具有 IAP 文件头的 assets 文件
+    finalize {
+        // 静态恢复补丁在 execute 阶段读取这些资源。
         listApkEntries("assets/")
             .filter(::isPairipAsset)
             .forEach(::deleteResource)
