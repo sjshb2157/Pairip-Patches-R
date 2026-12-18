@@ -1,4 +1,4 @@
-package app.patches.pairip.sjshb57
+package app.patches.pairip.sjshb57.references
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

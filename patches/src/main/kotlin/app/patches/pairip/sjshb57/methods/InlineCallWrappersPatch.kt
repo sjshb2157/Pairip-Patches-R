@@ -1,8 +1,9 @@
-package app.patches.pairip.sjshb57
+package app.patches.pairip.sjshb57.methods
 
 import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.mutableClassDefByOrNull
 import app.morphe.patcher.patch.patch
+import app.patches.pairip.sjshb57.references.referencedMethods
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.BuilderInstruction

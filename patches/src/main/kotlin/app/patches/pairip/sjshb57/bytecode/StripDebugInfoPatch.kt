@@ -1,4 +1,4 @@
-package app.patches.pairip.sjshb57
+package app.patches.pairip.sjshb57.bytecode
 
 import app.morphe.patcher.patch.classDefForEach
 import app.morphe.patcher.patch.mutableClassDefByOrNull

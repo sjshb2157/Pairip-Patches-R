@@ -1,4 +1,4 @@
-package app.patches.pairip.sjshb57
+package app.patches.pairip.sjshb57.references
 
 import app.morphe.patcher.patch.classDefForEach
 import com.android.tools.smali.dexlib2.iface.BasicAnnotation

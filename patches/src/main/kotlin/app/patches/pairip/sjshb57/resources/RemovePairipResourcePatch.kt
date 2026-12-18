@@ -1,4 +1,4 @@
-package app.patches.pairip.sjshb57
+package app.patches.pairip.sjshb57.resources
 
 import app.morphe.patcher.patch.deleteResource
 import app.morphe.patcher.patch.listApkEntries

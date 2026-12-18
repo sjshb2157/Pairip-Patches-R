@@ -1,4 +1,4 @@
-package app.patches.pairip.sjshb57
+package app.patches.pairip.sjshb57.references
 
 /** 候选类型的反向引用索引。 */
 internal class ClassReferenceIndex(
