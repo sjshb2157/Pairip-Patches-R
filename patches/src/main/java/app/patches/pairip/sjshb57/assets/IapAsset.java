@@ -86,7 +86,7 @@ public final class IapAsset {
             int length = u16(data) ^ u16(mask);
             if (!holderNameLengths.contains(length)) continue;
             String name = decode(data, mask, length);
-            if (holders.containsKey(name)) names.put(offset, name);
+            if (name != null && holders.containsKey(name)) names.put(offset, name);
         }
         if (names.isEmpty()) return Collections.emptyMap();
 

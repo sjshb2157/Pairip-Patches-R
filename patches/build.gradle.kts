@@ -45,6 +45,11 @@ animalsniffer {
 }
 
 tasks {
+    withType<JavaCompile>().configureEach {
+        // Compile Java sources against the same API level as the patch bytecode target.
+        options.release.set(JavaVersion.toVersion(targetCompatibility).majorVersion.toInt())
+    }
+
     val patchesFile = jar.flatMap { it.archiveFile }
 
     register<JavaExec>("generatePatchesList") {
